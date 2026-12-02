@@ -17,6 +17,7 @@ import argparse
 import json
 import sys
 
+from .agent import ReconAgent
 from .core.audit import AuditLog
 from .core.backend import DEFAULT_LOCAL_MODEL, TWO_OPTIONS, doctor, resolve, setup_local
 from .core.pipeline import run as run_pipeline
@@ -92,6 +93,29 @@ def cmd_run(args) -> int:
     return 0
 
 
+def cmd_agent(args) -> int:
+    scope = _load_scope(args.scope)
+    audit = AuditLog(args.log)
+    runner = ReconRunner(scope, audit, RateLimiter(rate_per_sec=args.rate))
+    provider = resolve(args.provider)
+    agent = ReconAgent(provider, runner, scope, audit)
+
+    try:
+        rep = agent.run(args.target, max_steps=args.max_steps, dry_run=args.dry_run)
+    except OutOfScope as e:
+        print(f"refused: seed {e}", file=sys.stderr)
+        return 2
+
+    mode = "DRY-RUN (nothing executed)" if args.dry_run else "LIVE"
+    print(f"# agent [{mode}]  seed: {rep.seed}  provider: {provider.name}")
+    print(f"# steps: {rep.steps_taken}  stopped: {rep.stopped_reason}")
+    print(f"# findings: {len(rep.findings)}\n")
+    for i, s in enumerate(rep.trail, 1):
+        print(f"{i:>2}. {s}")
+    print(f"\n# audit: {args.log}")
+    return 0
+
+
 def cmd_report(args) -> int:
     provider = resolve(args.provider)
     finding = sys.stdin.read() if args.finding == "-" else args.finding
@@ -127,6 +151,17 @@ def build_parser() -> argparse.ArgumentParser:
     rn.add_argument("--rate", type=float, default=2.0, help="max requests/sec (politeness)")
     rn.add_argument("--log", default="out/audit.log")
     rn.set_defaults(func=cmd_run)
+
+    ag = sub.add_parser("agent", help="autonomous recon loop: the AI plans each next step (gated)")
+    ag.add_argument("target", help="seed host (must be in scope)")
+    ag.add_argument("--scope", required=True)
+    ag.add_argument("--provider", default="claude", choices=PROVIDERS)
+    ag.add_argument("--max-steps", type=int, default=8, dest="max_steps")
+    ag.add_argument("--dry-run", action="store_true", dest="dry_run",
+                    help="let the AI plan but run no tools (safe preview)")
+    ag.add_argument("--rate", type=float, default=2.0)
+    ag.add_argument("--log", default="out/audit.log")
+    ag.set_defaults(func=cmd_agent)
 
     rp = sub.add_parser("report", help="draft a writeup from a finding ('-' reads stdin)")
     rp.add_argument("finding")

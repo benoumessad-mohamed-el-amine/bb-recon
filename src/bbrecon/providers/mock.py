@@ -20,6 +20,15 @@ class MockProvider(LLMProvider):
     def complete(self, messages: list[Message], *, temperature: float = 0.2) -> Completion:
         # Inspect all messages (system prompt carries the task intent now).
         lowered = " ".join(m.content for m in messages).lower()
+        if "planner" in lowered and "next step" in lowered:
+            # Deterministic plan: probe the seed once with httpx, then stop. Lets
+            # the agent loop be exercised offline without looping forever.
+            if "already_probed: none" in lowered or "'httpx'" not in lowered:
+                text = '{"action":"run_tool","tool":"httpx","target":"app.example.com",' \
+                       '"reason":"probe the seed host"}'
+            else:
+                text = '{"action":"stop","reason":"nothing left to probe (mock)"}'
+            return Completion(text=text, provider=self.name, model="mock-0")
         if "triage" in lowered or "rank" in lowered:
             text = (
                 "TRIAGE (mock):\n"

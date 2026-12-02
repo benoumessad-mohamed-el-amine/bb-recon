@@ -50,11 +50,37 @@ python -m bbrecon setup
 # default backend is Claude; use mock for an offline demo, 'none' to skip recon.
 python -m bbrecon run --scope scope.example.json --provider mock --tools none app.example.com
 
+# autonomous recon agent -- the AI plans each next step (dry-run = plan only)
+python -m bbrecon agent --scope scope.example.json --provider mock --dry-run app.example.com
+
 # draft a writeup from a finding
 python -m bbrecon report --provider mock "reflected XSS in q param"
 
 # prove the audit log wasn't tampered with
 python -m bbrecon audit-verify --log out/audit.log
+```
+
+## Autonomous recon agent
+
+`bbrecon agent` runs a bounded loop where the model decides the next recon step
+from what it has found so far — then folds new in-scope subdomains back into the
+frontier and keeps going until it stops or hits the step budget.
+
+The safety model is **the LLM proposes, deterministic code disposes**:
+
+- The model may only pick from a **fixed action allowlist** (run a known recon
+  tool on a host, or stop). It cannot emit a shell command, a new tool, or any
+  destructive step — those aren't representable.
+- Its reply is parsed strictly; anything that doesn't map to a valid action
+  **fails closed to STOP**, never a guess.
+- Every chosen target is re-checked by the **scope gate**, deduped, rate-limited
+  and **audited** before it runs.
+- A hard `--max-steps` budget bounds the loop; `--dry-run` lets it plan while
+  executing nothing.
+
+```bash
+python -m bbrecon agent --scope scope.json --max-steps 8 app.example.com          # live (Claude)
+python -m bbrecon agent --scope scope.json --dry-run app.example.com               # plan only
 ```
 
 ## Pick a backend: ball with Claude, or run local
@@ -114,7 +140,8 @@ src/bbrecon/
   providers/   base interface + mock / local(Ollama) / claude backends + factory
   core/        scope gate, audit log, rate limiter, two-tier pipeline
   recon/       tool specs (argv + output parsers) + gated/audited runner
-  cli.py       setup | scope-check | run | report | audit-verify
+  agent/       autonomous recon loop: planner (allowlist, fail-closed) + bounded loop
+  cli.py       setup | scope-check | run | agent | report | audit-verify
 tests/         24 offline unit tests
 examples/      demo.py (end-to-end on captured sample output)
 ```
@@ -126,6 +153,7 @@ examples/      demo.py (end-to-end on captured sample output)
 - [x] Recon chain (subfinder → httpx → nuclei) with output parsers
 - [x] Two-tier severity shortlist before LLM triage
 - [x] Claude-drafted reports (`report` command)
+- [x] Autonomous recon agent (allowlisted actions, fail-closed, scope+budget bounded)
 - [x] CI across Python 3.11/3.12/3.13 on Linux + Windows
 - [ ] Before/after demo: injection corpus vs. scope-gate refusals
 - [ ] Benchmark local-triage vs Claude-triage precision
