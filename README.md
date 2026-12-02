@@ -103,7 +103,7 @@ examples/      demo.py (end-to-end on captured sample output)
 - [x] Recon chain (subfinder → httpx → nuclei) with output parsers
 - [x] Two-tier severity shortlist before LLM triage
 - [x] Claude-drafted reports (`report` command)
-- [x] CI across Python 3.9/3.11/3.13 on Linux + Windows
+- [x] CI across Python 3.11/3.12/3.13 on Linux + Windows
 - [ ] Before/after demo: injection corpus vs. scope-gate refusals
 - [ ] Benchmark local-triage vs Claude-triage precision
 
