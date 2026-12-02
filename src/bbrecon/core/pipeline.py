@@ -12,13 +12,7 @@ from dataclasses import dataclass
 from ..providers import LLMProvider, Message
 from ..recon.runner import ReconResult
 from .audit import AuditLog
-
-SYSTEM = (
-    "You are a bug-bounty recon assistant. You only reason over data that was "
-    "collected from in-scope targets. You never suggest actions outside the "
-    "program scope, and you never produce destructive or denial-of-service steps. "
-    "Be concise and prioritize by real-world impact."
-)
+from .prompts import for_provider
 
 # Rank severities so we can cheaply pre-shortlist before spending the big model.
 _SEV_RANK = {"critical": 5, "high": 4, "medium": 3, "low": 2, "info": 1, "": 0}
@@ -50,23 +44,21 @@ def shortlist(results: list[ReconResult], top: int = 25) -> list[str]:
 
 
 def triage(provider: LLMProvider, results: list[ReconResult]) -> str:
+    prompts = for_provider(provider.name)
     picked = shortlist(results) or [_corpus(results)]
     body = "\n".join(picked)
     msgs = [
-        Message("system", SYSTEM),
-        Message("user", f"Triage and rank these recon findings by likely impact:\n{body}"),
+        Message("system", prompts.triage),
+        Message("user", f"Findings to triage:\n{body}"),
     ]
     return provider.complete(msgs).text
 
 
 def write_report(provider: LLMProvider, finding: str) -> str:
+    prompts = for_provider(provider.name)
     msgs = [
-        Message("system", SYSTEM),
-        Message(
-            "user",
-            "Write a clear, reproducible bug-bounty report with sections "
-            "Summary, Steps to Reproduce, Impact, Remediation for:\n" + finding,
-        ),
+        Message("system", prompts.report),
+        Message("user", f"Finding:\n{finding}"),
     ]
     return provider.complete(msgs).text
 

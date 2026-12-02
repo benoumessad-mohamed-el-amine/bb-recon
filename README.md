@@ -91,6 +91,15 @@ recon tools (httpx/nuclei/...)  ->  local-GPU triage  ->  Claude deep analysis
         +-- audit log (hash-chained) ---+
 ```
 
+## Backend-tuned system prompts
+
+Prompts live in `core/prompts.py` and are chosen per backend by
+`for_provider()`. Claude gets terse instructions; the local Ollama model gets a
+strict, prescriptive variant (explicit output format, "don't invent findings",
+an empty-case rule) because small local models drift without it. Every variant
+shares the same safety spine: in-scope only, no destructive/DoS steps, refuse
+and explain otherwise.
+
 ## Two-tier triage
 
 Recon is noisy. bb-recon shortlists deterministically **before** spending the

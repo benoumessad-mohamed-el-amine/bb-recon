@@ -18,9 +18,8 @@ class MockProvider(LLMProvider):
         return True
 
     def complete(self, messages: list[Message], *, temperature: float = 0.2) -> Completion:
-        last = messages[-1].content if messages else ""
-        # Cheap heuristic so output varies with input and tests can assert on it.
-        lowered = last.lower()
+        # Inspect all messages (system prompt carries the task intent now).
+        lowered = " ".join(m.content for m in messages).lower()
         if "triage" in lowered or "rank" in lowered:
             text = (
                 "TRIAGE (mock):\n"
