@@ -1,10 +1,14 @@
 """bb-recon CLI.
 
-Runs fully offline with the mock provider and no tools installed:
+Reasoning runs on Claude by default. If Claude isn't configured you get two
+choices (ball with Claude, or install a local model) -- see `bbrecon setup`.
+The offline `mock` backend is opt-in (`--provider mock`) for tests/demos.
 
+    python -m bbrecon setup
     python -m bbrecon scope-check --scope scope.example.json https://api.example.com
-    python -m bbrecon run --scope scope.example.json --provider mock api.example.com
-    python -m bbrecon report --provider mock "reflected XSS in search param"
+    python -m bbrecon run --scope scope.example.json api.example.com          # Claude
+    python -m bbrecon run --scope scope.example.json --provider local api.example.com
+    python -m bbrecon report "reflected XSS in q param"
     python -m bbrecon audit-verify --log out/audit.log
 """
 from __future__ import annotations
@@ -14,19 +18,42 @@ import json
 import sys
 
 from .core.audit import AuditLog
+from .core.backend import DEFAULT_LOCAL_MODEL, TWO_OPTIONS, doctor, resolve, setup_local
 from .core.pipeline import run as run_pipeline
 from .core.pipeline import write_report
 from .core.ratelimit import RateLimiter
 from .core.scope import OutOfScope, Scope
-from .providers import get_provider
 from .recon.runner import ReconRunner
 
 DEFAULT_CHAIN = ["subfinder", "httpx", "nuclei"]
+PROVIDERS = ["claude", "local", "mock"]
 
 
 def _load_scope(path: str) -> Scope:
     with open(path, encoding="utf-8") as f:
         return Scope.from_dict(json.load(f))
+
+
+def _tool_list(arg: str) -> list[str]:
+    # default chain when unset; "none" to skip recon (offline triage only)
+    if arg is None:
+        return DEFAULT_CHAIN
+    arg = arg.strip().lower()
+    if arg in ("", "none"):
+        return []
+    return [t.strip() for t in arg.split(",") if t.strip()]
+
+
+def cmd_setup(args) -> int:
+    if args.local:
+        return setup_local(args.model)
+    state = doctor()
+    print("bb-recon backend status:")
+    print(f"  Claude (ANTHROPIC_API_KEY set): {state['claude_key']}")
+    print(f"  Ollama installed:               {state['ollama_installed']}")
+    print(f"  Ollama running:                 {state['ollama_running']}\n")
+    print(TWO_OPTIONS)
+    return 0
 
 
 def cmd_scope_check(args) -> int:
@@ -43,8 +70,8 @@ def cmd_run(args) -> int:
     scope = _load_scope(args.scope)
     audit = AuditLog(args.log)
     runner = ReconRunner(scope, audit, RateLimiter(rate_per_sec=args.rate))
-    provider = get_provider(args.provider, fallback=True)
-    tools = args.tools.split(",") if args.tools else DEFAULT_CHAIN
+    provider = resolve(args.provider)  # exits with guidance if not ready
+    tools = _tool_list(args.tools)
 
     try:
         results = runner.chain(args.target, tools)
@@ -57,7 +84,7 @@ def cmd_run(args) -> int:
     out = run_pipeline(provider, audit, results)
 
     print(f"# target:   {args.target}")
-    print(f"# provider: {out.provider}  (auto-fallback to mock when offline)")
+    print(f"# provider: {out.provider}")
     print(f"# tools:    ran={ran or '-'}  skipped={skipped or '-'}")
     print(f"# findings: {out.corpus_size}  shortlisted: {out.shortlist_size}\n")
     print(out.triage)
@@ -66,10 +93,8 @@ def cmd_run(args) -> int:
 
 
 def cmd_report(args) -> int:
-    provider = get_provider(args.provider, fallback=True)
-    finding = args.finding
-    if finding == "-":
-        finding = sys.stdin.read()
+    provider = resolve(args.provider)
+    finding = sys.stdin.read() if args.finding == "-" else args.finding
     print(write_report(provider, finding))
     return 0
 
@@ -84,6 +109,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="bbrecon", description="Scope-gated, audited bug-bounty recon.")
     sub = p.add_subparsers(dest="cmd", required=True)
 
+    st = sub.add_parser("setup", help="show backend status + the two run options")
+    st.add_argument("--local", action="store_true", help="install Ollama model for local runs")
+    st.add_argument("--model", default=DEFAULT_LOCAL_MODEL)
+    st.set_defaults(func=cmd_setup)
+
     sc = sub.add_parser("scope-check", help="test one target against the scope")
     sc.add_argument("target")
     sc.add_argument("--scope", required=True)
@@ -92,15 +122,15 @@ def build_parser() -> argparse.ArgumentParser:
     rn = sub.add_parser("run", help="run the recon chain + AI triage on an in-scope target")
     rn.add_argument("target")
     rn.add_argument("--scope", required=True)
-    rn.add_argument("--provider", default="mock", choices=["mock", "local", "claude"])
-    rn.add_argument("--tools", default="", help="comma list; default subfinder,httpx,nuclei")
+    rn.add_argument("--provider", default="claude", choices=PROVIDERS)
+    rn.add_argument("--tools", default=None, help="comma list; 'none' to skip recon; default subfinder,httpx,nuclei")
     rn.add_argument("--rate", type=float, default=2.0, help="max requests/sec (politeness)")
     rn.add_argument("--log", default="out/audit.log")
     rn.set_defaults(func=cmd_run)
 
     rp = sub.add_parser("report", help="draft a writeup from a finding ('-' reads stdin)")
     rp.add_argument("finding")
-    rp.add_argument("--provider", default="mock", choices=["mock", "local", "claude"])
+    rp.add_argument("--provider", default="claude", choices=PROVIDERS)
     rp.set_defaults(func=cmd_report)
 
     av = sub.add_parser("audit-verify", help="verify the audit log hash-chain")

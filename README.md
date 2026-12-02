@@ -43,9 +43,12 @@ python examples/demo.py     # full pipeline on captured sample output
 python -m bbrecon scope-check --scope scope.example.json https://app.example.com
 python -m bbrecon scope-check --scope scope.example.json http://127.0.0.1  # refused
 
-# run the recon chain (subfinder->httpx->nuclei) + AI triage
-# tools you don't have are skipped; provider falls back to the offline mock
-python -m bbrecon run --scope scope.example.json --provider mock app.example.com
+# which backend am I set up with?
+python -m bbrecon setup
+
+# run the recon chain (subfinder->httpx->nuclei) + AI triage.
+# default backend is Claude; use mock for an offline demo, 'none' to skip recon.
+python -m bbrecon run --scope scope.example.json --provider mock --tools none app.example.com
 
 # draft a writeup from a finding
 python -m bbrecon report --provider mock "reflected XSS in q param"
@@ -54,18 +57,29 @@ python -m bbrecon report --provider mock "reflected XSS in q param"
 python -m bbrecon audit-verify --log out/audit.log
 ```
 
-## Adding a real backend later
+## Pick a backend: ball with Claude, or run local
 
-Nothing in the codebase changes — just the `--provider` flag:
+Reasoning runs on **Claude by default**. Run `bbrecon setup` any time to see
+status and the two choices:
 
-| Backend | How to enable | When |
+```
+[1] Ball with Claude   (recommended, nothing to install)
+      export ANTHROPIC_API_KEY=sk-ant-...     # setx on Windows
+      bbrecon run --scope scope.json <target>  # --provider claude is the default
+
+[2] Run a local model  (private, offline, free, on your GPU)
+      bbrecon setup --local     # installs Ollama if missing + pulls the model
+      bbrecon run --provider local --scope scope.json <target>
+```
+
+| Backend | Enable | When |
 |---|---|---|
-| `mock` | default | offline dev & tests |
-| `local` | install [Ollama](https://ollama.com), `ollama pull llama3.1` | once you have internet to pull a model |
-| `claude` | `pip install anthropic`, set `ANTHROPIC_API_KEY` | deep reasoning / report writing |
+| `claude` | set `ANTHROPIC_API_KEY` | **default** — deep reasoning & reports |
+| `local` | `bbrecon setup --local` (Ollama) | private/offline, no API cost |
+| `mock` | `--provider mock` | tests, CI, offline demos |
 
-If a chosen backend isn't reachable (no internet, model not pulled), bb-recon
-**falls back to the mock** instead of crashing, so your workflow never breaks.
+If Claude isn't configured, bb-recon **stops and shows the two options** — it
+never silently downgrades. The `mock` backend is opt-in only.
 
 ## Architecture
 
@@ -91,7 +105,7 @@ src/bbrecon/
   providers/   base interface + mock / local(Ollama) / claude backends + factory
   core/        scope gate, audit log, rate limiter, two-tier pipeline
   recon/       tool specs (argv + output parsers) + gated/audited runner
-  cli.py       scope-check | run | report | audit-verify
+  cli.py       setup | scope-check | run | report | audit-verify
 tests/         24 offline unit tests
 examples/      demo.py (end-to-end on captured sample output)
 ```
